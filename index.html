@@ -1,47 +1,567 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Geocentric Engine: Path Tracer Edition</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        
+        #gui-container {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(15, 15, 15, 0.95);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid #00d4ff;
+            color: white;
+            z-index: 100;
+            width: 240px;
+            box-shadow: 0 0 20px rgba(0,212,255,0.3);
+        } 
 
-<meta charset="UTF-8">
-<title>Geocentric Universe</title>
+        .section-title { font-size: 11px; color: #00d4ff; text-transform: uppercase; margin: 15px 0 8px 0; letter-spacing: 1.5px; border-bottom: 1px solid #333; padding-bottom: 3px; }
+        .toggle-row { margin-bottom: 8px; display: flex; align-items: center; font-size: 13px; cursor: pointer; }
+        .toggle-row input { margin-right: 10px; accent-color: #00d4ff; }
+        
+        button {
+            width: 100%;
+            background: #00d4ff;
+            border: none;
+            padding: 10px;
+            border-radius: 5px;
+            color: black;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 10px;
+            transition: all 0.2s;
+        }
+        button:hover { background: #00b8e6; transform: translateY(-1px); }
+        button:active { transform: translateY(0); }
+        button.active { background: #ff4500; color: white; } 
 
-<link rel="stylesheet" href="style.css">
+        #info-panel {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            width: 620px;
+            height: 240px;
+            background: rgba(5, 5, 5, 0.95);
+            border: 1px solid #333;
+            border-left: 4px solid #00d4ff;
+            color: white;
+            display: none; 
+            opacity: 0; 
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.9);
+            z-index: 100;
+            transition: opacity 0.3s, pointer-events 0.3s; 
+            pointer-events: none; 
+        } 
+        
+        #info-panel.visible {
+            display: flex;
+            opacity: 1;
+            pointer-events: auto; 
+        }
 
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+        #preview-container { width: 200px; height: 200px; background: #000; border-radius: 50%; margin-right: 25px; border: 1px solid #1a1a1a; overflow: hidden; }
+        .text-content { flex: 1; }
+        h2 { margin: 0 0 10px 0; color: #00d4ff; font-weight: 300; letter-spacing: 1px; }
+        p { font-size: 14px; line-height: 1.6; color: #bbb; margin: 0; } 
 
+        .label {
+            color: #fff;
+            padding: 2px 8px;
+            background: rgba(0, 0, 0, 0.85);
+            border: 1px solid #00d4ff;
+            border-radius: 4px;
+            font-size: 11px;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+    </style>
 </head>
+<body> 
 
-<body>
+    <div id="gui-container">
+        <div class="section-title" style="margin-top:0;">Layers</div>
+        <div class="toggle-row"><input type="checkbox" id="toggle-labels" checked> Celestial Labels</div>
+        <div class="toggle-row"><input type="checkbox" id="toggle-orbits" checked> Deferent Rings</div>
+        <div class="toggle-row"><input type="checkbox" id="toggle-epicycles" checked> Epicycle Paths</div>
+        <div class="toggle-row"><input type="checkbox" id="toggle-traces" checked> Motion Traces</div>
+        
+        <div class="section-title">Physics Engine</div>
+        <button id="retro-btn">Simulate Retrograde</button>
+        <button id="clear-traces" style="background:#444; color:white; font-size:11px;">Clear Path History</button>
+    </div> 
 
-<div id="universe"></div>
+    <div id="info-panel">
+        <div id="preview-container"></div>
+        <div class="text-content">
+            <h2 id="body-name">The Aristotelian Center</h2>
+            <p id="body-description">Earth is the stationary, spherical center of the universe. Explore the celestial spheres by clicking the planets. Use the retrograde simulation to see the complex geometry of the heavens.</p>
+        </div>
+    </div> 
 
-<div id="ui">
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script> 
 
-<div id="infoPanel">
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'; 
 
-<div id="preview"></div>
+        const universe = {
+            "Earth": { size: 2.8, dist: 0, speed: 0, epiR: 0, epiS: 0, color: 0x2e8b57, desc: "A stationary, spherical, and corruptible body positioned immovably at the exact center of the universe. It is the focal point of all existence." },
+            "Moon": { size: 0.7, dist: 10, speed: 0.015, epiR: 1.8, epiS: 0.06, color: 0xaaaaaa, desc: "The closest celestial body orbiting Earth. Its movement marks the boundary between the corruptible Earth and the immutable heavens." },
+            "Mercury": { size: 0.5, dist: 16, speed: 0.012, epiR: 2.2, epiS: 0.045, color: 0xc2b280, desc: "An 'inferior planet' in the geocentric hierarchy. Its motion is intricately tied to the Sun's position." },
+            "Venus": { size: 1.0, dist: 24, speed: 0.009, epiR: 3.5, epiS: 0.035, color: 0xe3bb76, desc: "Known as the morning and evening star. Its epicycle movement accounts for its appearance always near the Sun." },
+            "Sun": { size: 3.8, dist: 38, speed: 0.007, epiR: 0, epiS: 0, color: 0xffcc00, desc: "The source of light in the geocentric model. It revolves around the Earth once every 24 hours in a perfect circular path." },
+            "Mars": { size: 0.9, dist: 54, speed: 0.005, epiR: 6.0, epiS: 0.028, color: 0xc1440e, desc: "Situated beyond the Sun. Its epicycle movement creates retrograde motion, where it appears to move backward against the stars." },
+            "Jupiter": { size: 2.5, dist: 74, speed: 0.003, epiR: 5.0, epiS: 0.02, color: 0xd9a47d, desc: "A great wandering star of the outer spheres. It moves slowly across the fixed stars in a massive celestial sphere." },
+            "Saturn": { size: 2.1, dist: 94, speed: 0.0015, epiR: 4.0, epiS: 0.012, color: 0xc5ab6e, desc: "The farthest of the known planets. It takes nearly 30 years to orbit the Earth, defining the outer reaches of the planetary system." }
+        }; 
 
-<div id="planetInfo">
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 3000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement); 
 
-<h2 id="planetName">Select a celestial body</h2>
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap; 
+        
+        const labelRenderer = new CSS2DRenderer();
+        labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        labelRenderer.domElement.style.position = 'absolute';
+        labelRenderer.domElement.style.top = '0';
+        labelRenderer.domElement.style.pointerEvents = 'none'; 
+        document.body.appendChild(labelRenderer.domElement); 
 
-<p id="planetDescription"></p>
+        const controls = new OrbitControls(camera, renderer.domElement);
+        camera.position.set(150, 120, 220); 
 
-</div>
+        scene.add(new THREE.AmbientLight(0xffffff, 0.6)); 
+        const solarLight = new THREE.PointLight(0xffffff, 3000, 600); 
+        solarLight.castShadow = true;
+        solarLight.shadow.mapSize.width = 1024;
+        solarLight.shadow.mapSize.height = 1024;
+        solarLight.shadow.camera.near = 1;
+        solarLight.shadow.camera.far = 600;
+        scene.add(solarLight); 
 
-</div>
+        const starGeo = new THREE.BufferGeometry();
+        const starPos = [];
+        for(let i=0; i<8000; i++) {
+            const v = new THREE.Vector3().setFromSphericalCoords(400, Math.random()*Math.PI, Math.random()*Math.PI*2);
+            starPos.push(v.x, v.y, v.z);
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+        const primeMover = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 1.2}));
+        scene.add(primeMover); 
 
-<div id="controls">
+        let timeScale = 1;
+        const defGroups = {};
+        const epiGroups = {};
+        const planetMeshes = [];
+        const traceLines = {};
+        const animatedLayers = []; 
+        const MAX_POINTS = 1500; 
 
-<button id="toggleSpheres">Toggle Spheres</button>
-<button id="toggleLabels">Toggle Labels</button>
+        // Fix: Clean procedural textures utilizing actual universe color data
+        const generateProceduralTexture = (width, height, type) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = width; canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            
+            if (type === "Earth") {
+                // Actual Earth Colors
+                ctx.fillStyle = "#1e90ff"; // Ocean
+                ctx.fillRect(0, 0, width, height);
+                ctx.fillStyle = "#2e8b57"; // Land
+                for(let i=0; i<40; i++) {
+                    ctx.beginPath();
+                    ctx.arc(Math.random()*width, Math.random()*height, Math.random()*height/5, 0, Math.PI*2);
+                    ctx.fill();
+                }
+                return new THREE.CanvasTexture(canvas);
+            }
+            
+            if (type === "EarthClouds") {
+                ctx.clearRect(0,0,width,height);
+                for(let i=0; i<200; i++) {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${Math.random()*0.4 + 0.1})`;
+                    ctx.beginPath();
+                    ctx.arc(Math.random()*width, Math.random()*height, Math.random()*height/12, 0, Math.PI*2);
+                    ctx.fill();
+                }
+                return new THREE.CanvasTexture(canvas);
+            }
+            
+            if (type === "JupiterSpot") {
+                ctx.fillStyle = 'rgba(210, 80, 50, 0.9)';
+                ctx.beginPath(); ctx.ellipse(width/2, height/2, width/2, height/4, 0, 0, Math.PI*2); ctx.fill();
+                return new THREE.CanvasTexture(canvas);
+            }
 
-</div>
+            if (type === "SaturnRing") {
+                ctx.clearRect(0,0,width,height);
+                for(let x=0; x<width; x++) {
+                    const alpha = Math.abs(Math.sin(x*0.01)) * 0.8 + 0.1;
+                    ctx.fillStyle = `rgba(200, 180, 150, ${alpha})`;
+                    ctx.fillRect(x, 0, 1, height);
+                }
+                return new THREE.CanvasTexture(canvas);
+            }
 
-</div>
+            if (type === "Corona") {
+                ctx.clearRect(0, 0, width, height);
+                const grad = ctx.createRadialGradient(width/2, height/2, 0, width/2, height/2, width/2);
+                grad.addColorStop(0, "rgba(255, 255, 255, 1)"); 
+                grad.addColorStop(0.1, "rgba(255, 255, 255, 0.8)"); 
+                grad.addColorStop(0.2, "rgba(255, 200, 0, 0.8)"); 
+                grad.addColorStop(1, "rgba(255, 200, 0, 0)"); 
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, width, height);
+                return new THREE.CanvasTexture(canvas);
+            }
 
-<script src="script.js"></script>
+            // For all other planets: Grayscale base (white) so the ThreeJS material cleanly tints it!
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, width, height);
 
+            if (type === "Jupiter" || type === "Saturn") {
+                // Gas Giant Bands
+                for(let y=0; y<height; y+=4) {
+                    ctx.fillStyle = `rgba(0, 0, 0, ${Math.abs(Math.sin(y*0.05 + Math.random()*0.5)) * 0.3})`;
+                    ctx.fillRect(0, y, width, 4 + Math.random()*2);
+                }
+            } else {
+                // Rocky Planet Craters
+                for(let i=0; i<100; i++) {
+                    ctx.fillStyle = `rgba(0, 0, 0, ${Math.random()*0.2})`;
+                    ctx.beginPath();
+                    ctx.arc(Math.random()*width, Math.random()*height, Math.random()*height/10, 0, Math.PI*2);
+                    ctx.fill();
+                }
+            }
+
+            return new THREE.CanvasTexture(canvas);
+        };
+
+        const textures = {};
+        Object.keys(universe).forEach(name => {
+            textures[name] = generateProceduralTexture(512, 256, name);
+        });
+        textures["EarthClouds"] = generateProceduralTexture(512, 256, "EarthClouds");
+        textures["JupiterSpot"] = generateProceduralTexture(256, 256, "JupiterSpot"); 
+        textures["SaturnRing"] = generateProceduralTexture(1024, 256, "SaturnRing"); 
+        textures["Corona"] = generateProceduralTexture(512, 512, "Corona"); 
+
+        Object.keys(universe).forEach(name => {
+            const data = universe[name];
+            const defGroup = new THREE.Group();
+            const epiGroup = new THREE.Group();
+            
+            let meshMaterial;
+            if (name === "Sun") {
+                meshMaterial = new THREE.MeshBasicMaterial({ color: data.color });
+            } else if (name === "Earth") {
+                // Earth uses pure texture colors (white base)
+                meshMaterial = new THREE.MeshStandardMaterial({ map: textures[name], color: 0xffffff, metalness: 0.2, roughness: 0.8 });
+            } else {
+                // Others use grayscale map + tinted by exact universe dictionary colors!
+                meshMaterial = new THREE.MeshStandardMaterial({ map: textures[name], color: data.color, metalness: 0.2, roughness: 0.8 });
+            }
+
+            const mesh = new THREE.Mesh(new THREE.SphereGeometry(data.size, 64, 32), meshMaterial);
+            mesh.userData = { name, desc: data.desc, color: data.color }; 
+
+            if (name !== "Earth") {
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+            }
+
+            const lblDiv = document.createElement('div');
+            lblDiv.className = 'label';
+            lblDiv.textContent = name;
+            const lbl = new CSS2DObject(lblDiv);
+            lbl.position.set(0, data.size + 1.8, 0);
+            mesh.add(lbl); 
+
+            if (name === "Earth") {
+                const atmosphereGlow = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.size * 1.15, 32, 32),
+                    new THREE.MeshBasicMaterial({ color: 0x00aaff, transparent: true, opacity: 0.2, side: THREE.BackSide, blending: THREE.AdditiveBlending })
+                );
+                mesh.add(atmosphereGlow);
+
+                const earthClouds = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.size * 1.02, 64, 32),
+                    new THREE.MeshStandardMaterial({ map: textures["EarthClouds"], transparent: true, opacity: 0.6 })
+                );
+                animatedLayers.push({ mesh: earthClouds, speed: 0.005 });
+                mesh.add(earthClouds);
+            } else if (name === "Saturn") {
+                const saturnRings = new THREE.Mesh(
+                    new THREE.RingGeometry(data.size * 1.4, data.size * 2.8, 64),
+                    new THREE.MeshStandardMaterial({ map: textures["SaturnRing"], side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+                );
+                saturnRings.rotation.x = Math.PI/2 - 0.2; 
+                mesh.add(saturnRings);
+                saturnRings.castShadow = true; 
+                saturnRings.receiveShadow = true;
+                animatedLayers.push({ mesh: saturnRings, speed: 0.001, axis: "z" }); 
+            } else if (name === "Sun") {
+                mesh.receiveShadow = false;
+                const solarCorona = new THREE.Sprite(
+                    new THREE.SpriteMaterial({ map: textures["Corona"], blending: THREE.AdditiveBlending, color: 0xffcc00 })
+                );
+                solarCorona.scale.set(data.size * 10, data.size * 10, 1);
+                mesh.add(solarCorona);
+            } else if (name === "Jupiter") {
+                const jupiterRedSpot = new THREE.Mesh(
+                    new THREE.PlaneGeometry(data.size * 0.8, data.size * 0.4),
+                    new THREE.MeshStandardMaterial({ map: textures["JupiterSpot"], transparent: true, opacity: 1, blending: THREE.AdditiveBlending })
+                );
+                jupiterRedSpot.position.set(data.size, data.size * -0.5, 0); 
+                mesh.add(jupiterRedSpot);
+                animatedLayers.push({ mesh: jupiterRedSpot, speed: 0.002, axis: "y" }); 
+            }
+
+            if (name === "Earth") {
+                scene.add(mesh);
+            } else {
+                const ring = new THREE.Mesh(new THREE.RingGeometry(data.dist - 0.15, data.dist + 0.15, 128), new THREE.MeshBasicMaterial({ color: 0x222222, side: THREE.DoubleSide }));
+                ring.rotation.x = Math.PI/2;
+                ring.receiveShadow = true;
+                scene.add(ring);
+                ring.name = "orbitLine"; 
+
+                epiGroup.position.x = data.dist;
+                mesh.position.x = data.epiR;
+                
+                if (data.epiR > 0) {
+                    const eRing = new THREE.Mesh(new THREE.RingGeometry(data.epiR - 0.1, data.epiR + 0.1, 64), new THREE.MeshBasicMaterial({ color: 0x004466, side: THREE.DoubleSide }));
+                    eRing.rotation.x = Math.PI/2;
+                    eRing.receiveShadow = true;
+                    epiGroup.add(eRing);
+                    eRing.name = "epicycleLine";
+                } 
+
+                const tGeo = new THREE.BufferGeometry();
+                tGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_POINTS * 3), 3));
+                const tMat = new THREE.LineBasicMaterial({ color: data.color, transparent: true, opacity: 0.5 });
+                const tLine = new THREE.Line(tGeo, tMat);
+                tLine.frustumCulled = false;
+                scene.add(tLine);
+                traceLines[name] = { line: tLine, points: [], index: 0 }; 
+
+                epiGroup.add(mesh);
+                defGroup.add(epiGroup);
+                scene.add(defGroup); 
+
+                defGroups[name] = defGroup;
+                epiGroups[name] = epiGroup;
+            }
+            planetMeshes.push(mesh);
+        }); 
+
+        const previewRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        previewRenderer.setSize(200, 200);
+        previewRenderer.shadowMap.enabled = true; 
+        document.getElementById('preview-container').appendChild(previewRenderer.domElement);
+        const pScene = new THREE.Scene();
+        const pCam = new THREE.PerspectiveCamera(45, 1, 0.1, 20); 
+        pCam.position.z = 6.0; 
+
+        pScene.add(new THREE.AmbientLight(0xffffff, 1));
+        const pLight = new THREE.PointLight(0xffffff, 2000, 30);
+        pLight.castShadow = true; 
+        pLight.position.set(10,10,10);
+        pScene.add(pLight);
+
+        let pObj = null; 
+        const animatedPreviewLayers = []; 
+
+        const updatePreview = (name, color) => {
+            if(pObj) pScene.remove(pObj);
+            animatedPreviewLayers.length = 0; 
+            
+            const data = universe[name];
+            const mat = new THREE.MeshStandardMaterial({ 
+                map: textures[name], 
+                color: name === "Earth" ? 0xffffff : color,
+                metalness: 0.2, roughness: 0.8 
+            });
+            const mesh = new THREE.Mesh(new THREE.SphereGeometry(data.size, 64, 32), mat);
+            if (name !== "Sun") {
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+            } else {
+                mesh.receiveShadow = false;
+            }
+
+            if (name === "Earth") {
+                const atmosphere = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.size * 1.15, 32, 32),
+                    new THREE.MeshBasicMaterial({ color: 0x00aaff, transparent: true, opacity: 0.3, side: THREE.BackSide, blending: THREE.AdditiveBlending })
+                );
+                mesh.add(atmosphere);
+
+                const clouds = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.size * 1.02, 64, 32),
+                    new THREE.MeshStandardMaterial({ map: textures["EarthClouds"], transparent: true, opacity: 0.6 })
+                );
+                mesh.add(clouds);
+                animatedPreviewLayers.push({ mesh: clouds, speed: 0.005 });
+            } else if (name === "Saturn") {
+                const rings = new THREE.Mesh(
+                    new THREE.RingGeometry(data.size * 1.4, data.size * 2.8, 64),
+                    new THREE.MeshStandardMaterial({ map: textures["SaturnRing"], side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+                );
+                rings.rotation.x = Math.PI/2 - 0.2; 
+                mesh.add(rings);
+                rings.castShadow = true; 
+                rings.receiveShadow = true;
+                animatedPreviewLayers.push({ mesh: rings, speed: 0.001, axis: "z" }); 
+            } else if (name === "Jupiter") {
+                const spot = new THREE.Mesh(
+                    new THREE.PlaneGeometry(data.size * 0.8, data.size * 0.4),
+                    new THREE.MeshStandardMaterial({ map: textures["JupiterSpot"], transparent: true, opacity: 1, blending: THREE.AdditiveBlending })
+                );
+                spot.position.set(data.size, data.size * -0.5, 0); 
+                mesh.add(spot);
+                animatedPreviewLayers.push({ mesh: spot, speed: 0.002, axis: "y" }); 
+            }
+
+            pObj = mesh;
+            pScene.add(mesh);
+        };
+        updatePreview("Earth", universe["Earth"].color); 
+
+        const ray = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        const infoPanel = document.getElementById('info-panel');
+        let selectedPlanet = null; 
+
+        window.addEventListener('click', (e) => {
+            if(e.target.closest('#gui-container') || e.target.closest('#info-panel')) return;
+
+            mouse.x = (e.clientX/window.innerWidth)*2-1; mouse.y = -(e.clientY/window.innerHeight)*2+1;
+            ray.setFromCamera(mouse, camera);
+            
+            // THE ULTIMATE CLICK FIX: Set back to 'true' to allow clicking clouds/rings/atmosphere
+            const hits = ray.intersectObjects(planetMeshes, true); 
+            let clickedPlanetData = null;
+            
+            // Look through whatever the user tapped on
+            for (let i = 0; i < hits.length; i++) {
+                let hitObj = hits[i].object;
+                
+                // If they tapped a cloud, ring, or corona, travel up to find the main planet data!
+                while (hitObj) {
+                    if (hitObj.userData && hitObj.userData.name) {
+                        clickedPlanetData = hitObj.userData;
+                        break;
+                    }
+                    hitObj = hitObj.parent;
+                }
+                
+                // Stop the loop once we successfully identify the planet
+                if (clickedPlanetData) break; 
+            }
+
+            if(clickedPlanetData) {
+                selectedPlanet = clickedPlanetData.name;
+                document.getElementById('body-name').innerText = clickedPlanetData.name;
+                document.getElementById('body-description').innerText = clickedPlanetData.desc;
+                updatePreview(clickedPlanetData.name, clickedPlanetData.color); 
+                infoPanel.classList.add('visible'); 
+            } else {
+                selectedPlanet = null;
+                infoPanel.classList.remove('visible'); 
+            }
+        }); 
+
+        document.getElementById('toggle-labels').onchange = (e) => scene.traverse(obj => { if(obj instanceof CSS2DObject) obj.visible = e.target.checked; });
+        document.getElementById('toggle-orbits').onchange = (e) => scene.traverse(obj => { if(obj.name === "orbitLine") obj.visible = e.target.checked; });
+        document.getElementById('toggle-epicycles').onchange = (e) => scene.traverse(obj => { if(obj.name === "epicycleLine") obj.visible = e.target.checked; });
+        document.getElementById('toggle-traces').onchange = (e) => Object.values(traceLines).forEach(t => t.line.visible = e.target.checked);
+        
+        const rBtn = document.getElementById('retro-btn');
+        rBtn.onclick = () => {
+            timeScale = timeScale === 1 ? 20 : 1;
+            rBtn.classList.toggle('active');
+            rBtn.innerText = timeScale === 1 ? "Simulate Retrograde" : "Restore Real Time";
+        };
+        document.getElementById('clear-traces').onclick = () => Object.values(traceLines).forEach(t => { t.points = []; t.index = 0; }); 
+
+        function animate() {
+            requestAnimationFrame(animate);
+            Object.keys(defGroups).forEach(n => {
+                defGroups[n].rotation.y += universe[n].speed * timeScale;
+                epiGroups[n].rotation.y += universe[n].epiS * timeScale;
+                
+                if(n === "Sun") {
+                    const wp = new THREE.Vector3();
+                    planetMeshes.find(m => m.userData.name === "Sun").getWorldPosition(wp);
+                    solarLight.position.copy(wp);
+                } 
+
+                const trace = traceLines[n];
+                const pos = new THREE.Vector3();
+                planetMeshes.find(m => m.userData.name === n).getWorldPosition(pos);
+                trace.points.push(pos.x, pos.y, pos.z);
+                if(trace.points.length > MAX_POINTS * 3) trace.points.splice(0, 3);
+                
+                const att = trace.line.geometry.attributes.position;
+                for(let i=0; i<trace.points.length/3; i++) {
+                    att.setXYZ(i, trace.points[i*3], trace.points[i*3+1], trace.points[i*3+2]);
+                }
+                att.needsUpdate = true;
+                trace.line.geometry.setDrawRange(0, trace.points.length/3);
+            }); 
+
+            planetMeshes.forEach(m => m.rotation.y += 0.01);
+            
+            animatedLayers.forEach(layer => {
+                const axis = layer.axis || "y";
+                layer.mesh.rotation[axis] += layer.speed * timeScale;
+            });
+
+            if(pObj) {
+                pObj.rotation.y += 0.01;
+                animatedPreviewLayers.forEach(layer => {
+                    const axis = layer.axis || "y";
+                    layer.mesh.rotation[axis] += layer.speed; 
+                });
+            }
+
+            primeMover.rotation.y += 0.0001; 
+
+            controls.update();
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+            if (selectedPlanet) previewRenderer.render(pScene, pCam);
+        }
+        animate(); 
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
 </body>
 </html>
